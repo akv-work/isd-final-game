@@ -126,7 +126,8 @@ else {
   db.ref(".info/connected").on("value", s => banner(s.val() ? "" : "Нет связи с Firebase. Проверьте databaseURL и правила базы."));
   G.on("value", s => {
     g = s.val() || {};
-    g.phase = g.phase || "lobby";               // нет фазы в базе = лобби
+    // игра началась только если созданы команды; иначе это лобби, что бы ни лежало в phase
+    g.phase = g.teams ? (g.phase || "question") : "lobby";
     if (Array.isArray(g.teams)) g.teams = Object.fromEntries(g.teams.map((t, i) => [i, t]).filter(x => x[1])); // Firebase отдаёт ключи 1..N массивом
     render();
   }, e => banner("Ошибка чтения базы: " + e.message));
@@ -319,4 +320,3 @@ $("#host").onclick = e => {
 </script>
 </body>
 </html>
-
