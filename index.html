@@ -273,17 +273,8 @@ function startGame() {
   
   upd(u);
 }
-  const roles = shuffle(["good","good","good","good","bad","detector"]);
-  const u = {phase:"question", round:0, timerEnd:Date.now()+ANSWER_MS, voteResult:null, winner:null};
-  for (let i = 1; i <= TEAMS; i++) {
-    u[`teams/${i}`] = {id:i, members:[], role:roles[i-1], score:0, lives:BAD_LIVES, answered:false, voted:false};
-  }
-  const members = {};
-  ids.forEach((pid, k) => { const tid = k % TEAMS + 1; (members[tid] = members[tid] || []).push(pid);
-    u[`players/${pid}/teamId`] = tid; u[`players/${pid}/role`] = roles[tid-1]; });
-  for (const tid in members) u[`teams/${tid}/members`] = members[tid];
-  upd(u);
-}
+
+function tally() {
 
 function tally() {
   const T = g.teams, badId = Object.keys(T).find(i => T[i].role === "bad");
