@@ -109,8 +109,8 @@ const arr = o => Object.values(o || {});
 
 // Режим ведущего: пароль спрашиваем один раз за вкладку
 function tryHost() {
-  if (sessionStorage.getItem("host") === "1" || prompt("Пароль ведущего") === HOST_PASSWORD) {
-    sessionStorage.setItem("host", "1"); isHost = true; render();
+  if (localStorage.getItem("host") === "1" || prompt("Пароль ведущего") === HOST_PASSWORD) {
+    localStorage.setItem("host", "1"); isHost = true; render();
   }
 }
 $("#hostBtn").onclick = tryHost;
@@ -216,7 +216,7 @@ function renderHost() {
   let h = `<h1>ИИ-Мафия · ведущий</h1><div class="card"><b>Фаза:</b> ${PH[g.phase]} ${g.teams ? "· раунд " + (g.round+1) + " из " + QUESTIONS.length : ""} <span class="timer"></span>
     ${q && g.phase !== "lobby" ? `<h2>${esc(q.q)}</h2><p class="mut">${esc(q.topic)} · верный ответ: ${esc(q.opts[q.correct])}</p>` : ""}
     ${g.voteResult ? `<h3>${esc(g.voteResult)}</h3>` : ""}</div><div class="ctl">`;
-  if (g.phase === "lobby") h += `<button id="b-start" ${n < TEAMS ? "disabled" : ""}>Начать игру (зашло: ${n})</button>`;
+  if (g.phase === "lobby") h += `<button id="b-start">Начать игру (зашло: ${n})</button>`;
   else if (g.phase === "ended") h += `<h2>${g.winner === "good" ? "Победили честные модели и детектор" : "Победила галлюцинирующая модель"}</h2>`;
   else h += `<button data-act="ask">Показать вопрос</button><button data-act="lock">Закрыть приём</button><button data-act="reveal">Показать ответ</button>
     <button data-act="vote">Голосование</button><button data-act="tally">Итоги раунда</button><button data-act="next">Следующий раунд</button>
@@ -248,6 +248,31 @@ const upd = o => G.update(o);
 
 function startGame() {
   const ids = shuffle(Object.keys(g.players || {}));
+  const roles = shuffle(["good","good","good","good","bad","detector"]);
+  const u = {phase:"question", round:0, timerEnd:Date.now()+ANSWER_MS, voteResult:null, winner:null};
+  
+  // Создаем команды
+  for (let i = 1; i <= TEAMS; i++) {
+    u[`teams/${i}`] = {id:i, members:[], role:roles[i-1], score:0, lives:BAD_LIVES, answered:false, voted:false, answerIdx:null, voteTeamId:null};
+  }
+  
+  // Распределяем игроков
+  const members = {};
+  ids.forEach((pid, k) => {
+    const tid = (k % TEAMS) + 1; // номер команды от 1 до 6
+    if (!members[tid]) members[tid] = [];
+    members[tid].push(pid);
+    u[`players/${pid}/teamId`] = tid;
+    u[`players/${pid}/role`] = roles[tid-1];
+  });
+  
+  // Записываем списки участников в команды
+  for (const tid in members) {
+    u[`teams/${tid}/members`] = members[tid];
+  }
+  
+  upd(u);
+}
   const roles = shuffle(["good","good","good","good","bad","detector"]);
   const u = {phase:"question", round:0, timerEnd:Date.now()+ANSWER_MS, voteResult:null, winner:null};
   for (let i = 1; i <= TEAMS; i++) {
