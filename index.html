@@ -104,6 +104,8 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const ROLE = {good:"Честная модель", bad:"Галлюцинирующая модель", detector:"Детектор"};
 let g = {phase:"lobby"};                       // последний снимок /game
 let me = localStorage.getItem("pid");          // localStorage — только для запоминания id и имени
+let showRoles = false;
+const PH = {lobby:"Лобби", question:"Вопрос", locked:"Приём закрыт", revealed:"Ответ / итоги", voting:"Голосование", ended:"Конец игры"};
 let isHost = localStorage.getItem("host") === "1";   // ведущий запоминается в браузере
 const arr = o => Object.values(o || {});
 
@@ -214,8 +216,6 @@ $("#player").onclick = e => {
 };
 
 /* ===== 7. ЭКРАН ВЕДУЩЕГО ===== */
-let showRoles = false;
-const PH = {lobby:"Лобби", question:"Вопрос", locked:"Приём закрыт", revealed:"Ответ / итоги", voting:"Голосование", ended:"Конец игры"};
 
 function renderHost() {
   const n = Object.keys(g.players || {}).length, q = QUESTIONS[g.round];
@@ -320,3 +320,4 @@ $("#host").onclick = e => {
 </script>
 </body>
 </html>
+
