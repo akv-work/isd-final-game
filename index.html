@@ -104,17 +104,17 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const ROLE = {good:"Честная модель", bad:"Галлюцинирующая модель", detector:"Детектор"};
 let g = {phase:"lobby"};                       // последний снимок /game
 let me = localStorage.getItem("pid");          // localStorage — только для запоминания id и имени
-let isHost = false;
+let isHost = localStorage.getItem("host") === "1";   // ведущий запоминается в браузере
 const arr = o => Object.values(o || {});
 
 // Режим ведущего: пароль спрашиваем один раз за вкладку
 function tryHost() {
-  if (localStorage.getItem("host") === "1" || prompt("Пароль ведущего") === HOST_PASSWORD) {
+  if (isHost || prompt("Пароль ведущего") === HOST_PASSWORD) {
     localStorage.setItem("host", "1"); isHost = true; render();
   }
 }
 $("#hostBtn").onclick = tryHost;
-if (location.hash === "#host") tryHost();
+if (location.hash === "#host" && !isHost) tryHost();
 $("#nm").value = localStorage.getItem("name") || "";
 
 // Единственный источник правды — Firebase; любое изменение /game перерисовывает экран
@@ -124,7 +124,12 @@ if (initErr) banner(initErr);
 else {
   banner("Подключаемся к базе…");
   db.ref(".info/connected").on("value", s => banner(s.val() ? "" : "Нет связи с Firebase. Проверьте databaseURL и правила базы."));
-  G.on("value", s => { g = s.val() || {phase:"lobby"}; render(); }, e => banner("Ошибка чтения базы: " + e.message));
+  G.on("value", s => {
+    g = s.val() || {};
+    g.phase = g.phase || "lobby";               // нет фазы в базе = лобби
+    if (Array.isArray(g.teams)) g.teams = Object.fromEntries(g.teams.map((t, i) => [i, t]).filter(x => x[1])); // Firebase отдаёт ключи 1..N массивом
+    render();
+  }, e => banner("Ошибка чтения базы: " + e.message));
 }
 
 /* ===== 5. ВХОД СТУДЕНТА ===== */
@@ -216,12 +221,12 @@ function renderHost() {
   let h = `<h1>ИИ-Мафия · ведущий</h1><div class="card"><b>Фаза:</b> ${PH[g.phase]} ${g.teams ? "· раунд " + (g.round+1) + " из " + QUESTIONS.length : ""} <span class="timer"></span>
     ${q && g.phase !== "lobby" ? `<h2>${esc(q.q)}</h2><p class="mut">${esc(q.topic)} · верный ответ: ${esc(q.opts[q.correct])}</p>` : ""}
     ${g.voteResult ? `<h3>${esc(g.voteResult)}</h3>` : ""}</div><div class="ctl">`;
-  if (g.phase === "lobby") h += `<button id="b-start">Начать игру (зашло: ${n})</button>`;
+  if (g.phase === "lobby") h += `<button id="b-start" ${n < 2 ? "disabled" : ""}>Начать игру (зашло: ${n}, нужно минимум 2)</button>`;
   else if (g.phase === "ended") h += `<h2>${g.winner === "good" ? "Победили честные модели и детектор" : "Победила галлюцинирующая модель"}</h2>`;
   else h += `<button data-act="ask">Показать вопрос</button><button data-act="lock">Закрыть приём</button><button data-act="reveal">Показать ответ</button>
     <button data-act="vote">Голосование</button><button data-act="tally">Итоги раунда</button><button data-act="next">Следующий раунд</button>
     <button class="alt" data-act="peek">${showRoles ? "Скрыть роли" : "Проверка детектора"}</button><button class="alt" data-act="shuffle">Перемешать роли</button>`;
-  h += `<button class="alt" data-act="reset">Сброс</button></div>`;
+  h += `<button class="alt" data-act="reset">Сброс</button><button class="alt" data-act="exit">Выйти из режима ведущего</button></div>`;
   if (g.teams) {
     h += `<div class="teams">` + Object.entries(g.teams).map(([id, t]) => {
       const names = (t.members || []).map(m => esc(g.players?.[m]?.name || "?")).join(", ");
@@ -238,39 +243,27 @@ const shuffle = a => { a = a.slice(); for (let i = a.length-1; i > 0; i--) { con
 // Сброс отметок ответов и голосов у всех команд; onlyVotes — только голоса
 function flags(onlyVotes) {
   const u = {};
-  for (let i = 1; i <= TEAMS; i++) {
+  for (const i of Object.keys(g.teams || {})) {
     u[`teams/${i}/voted`] = false; u[`teams/${i}/voteTeamId`] = null;
     if (!onlyVotes) { u[`teams/${i}/answered`] = false; u[`teams/${i}/answerIdx`] = null; }
   }
   return u;
 }
-const upd = o => G.update(o);
+const upd = o => G.update(o).catch(e => banner("Ошибка записи: " + e.message));
 
 function startGame() {
   const ids = shuffle(Object.keys(g.players || {}));
-  const roles = shuffle(["good","good","good","good","bad","detector"]);
-  const u = {phase:"question", round:0, timerEnd:Date.now()+ANSWER_MS, voteResult:null, winner:null};
-  
-  // Создаем команды
-  for (let i = 1; i <= TEAMS; i++) {
-    u[`teams/${i}`] = {id:i, members:[], role:roles[i-1], score:0, lives:BAD_LIVES, answered:false, voted:false, answerIdx:null, voteTeamId:null};
-  }
-  
-  // Распределяем игроков
+  const nTeams = Math.min(TEAMS, ids.length);             // команд не больше, чем игроков
+  const roles = shuffle(["bad","good","detector","good","good","good"].slice(0, nTeams));
   const members = {};
-  ids.forEach((pid, k) => {
-    const tid = (k % TEAMS) + 1; // номер команды от 1 до 6
-    if (!members[tid]) members[tid] = [];
-    members[tid].push(pid);
-    u[`players/${pid}/teamId`] = tid;
-    u[`players/${pid}/role`] = roles[tid-1];
-  });
-  
-  // Записываем списки участников в команды
-  for (const tid in members) {
-    u[`teams/${tid}/members`] = members[tid];
+  ids.forEach((pid, k) => (members[k % nTeams + 1] = members[k % nTeams + 1] || []).push(pid));
+  const u = {phase:"question", round:0, timerEnd:Date.now()+ANSWER_MS, voteResult:null, winner:null};
+  for (let i = 1; i <= nTeams; i++) {
+    // команда пишется целиком одним объектом: пути в update() не должны пересекаться
+    u[`teams/${i}`] = {id:i, members:members[i], role:roles[i-1], score:0, lives:BAD_LIVES, answered:false, voted:false};
+    members[i].forEach(pid => { u[`players/${pid}/teamId`] = i; u[`players/${pid}/role`] = roles[i-1]; });
   }
-  
+  for (let i = nTeams + 1; i <= TEAMS; i++) u[`teams/${i}`] = null;   // убрать старые лишние команды
   upd(u);
 }
 
@@ -280,7 +273,7 @@ function tally() {
   if (!votes.length) return upd({phase:"revealed", voteResult:"Раунд пропущен: голосов нет"});
   const forBad = votes.filter(t => +t.voteTeamId === +badId).length;
   const u = {phase:"revealed"};
-  if (forBad * 2 > votes.length) {            // большинство угадало
+  if (Object.keys(T).length < 4 ? forBad * 2 >= votes.length : forBad * 2 > votes.length) {   // при малом числе команд ничья = угадали            // большинство угадало
     const lives = T[badId].lives - 1;
     u[`teams/${badId}/lives`] = lives; u.voteResult = "✅ Угадали: галлюцинирующая модель потеряла жизнь";
     for (const i in T) if (T[i].role !== "bad") u[`teams/${i}/score`] = T[i].score + 1;
@@ -319,9 +312,11 @@ $("#host").onclick = e => {
     case "next":    nextRound(); break;
     case "peek":    showRoles = !showRoles; renderHost(); break;
     case "shuffle": shuffleRoles(); break;
+    case "exit":    localStorage.removeItem("host"); isHost = false; render(); break;
     case "reset":   if (confirm("Удалить всю игру?")) G.remove(); break;
   }
 };
 </script>
 </body>
 </html>
+
