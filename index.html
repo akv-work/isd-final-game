@@ -275,8 +275,6 @@ function startGame() {
 }
 
 function tally() {
-
-function tally() {
   const T = g.teams, badId = Object.keys(T).find(i => T[i].role === "bad");
   const votes = Object.values(T).filter(t => t.voted);
   if (!votes.length) return upd({phase:"revealed", voteResult:"Раунд пропущен: голосов нет"});
