@@ -57,15 +57,18 @@ button:focus-visible,input:focus-visible{outline:3px solid #fff}
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script>
 /* ===== 1. НАСТРОЙКИ FIREBASE: вставьте свои значения из консоли Firebase ===== */
-const FIREBASE_CONFIG = {
-  apiKey: "YOUR_API_KEY",
-  authDomain: "YOUR_PROJECT.firebaseapp.com",
-  databaseURL: "https://YOUR_PROJECT-default-rtdb.firebaseio.com",
-  projectId: "YOUR_PROJECT",
-  storageBucket: "YOUR_PROJECT.appspot.com",
-  messagingSenderId: "000000000000",
-  appId: "YOUR_APP_ID"
+const firebaseConfig = {
+  apiKey: "AIzaSyAY4bIFizcqrDohY8KtBbps2N_lg2PWvRc",
+  authDomain: "akv-work-isd-final-game.firebaseapp.com",
+  databaseURL: "https://akv-work-isd-final-game-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "akv-work-isd-final-game",
+  storageBucket: "akv-work-isd-final-game.firebasestorage.app",
+  messagingSenderId: "1011248268095",
+  appId: "1:1011248268095:web:6bf43af3b45b6e3dedc98a"
 };
+
+const app = initializeApp(firebaseConfig);
+
 let db, G, initErr = "";
 try {
   firebase.initializeApp(FIREBASE_CONFIG);
