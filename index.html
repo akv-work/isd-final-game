@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ИИ-Мафия</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0f1420;--card:#1a2233;--line:#2c3750;--tx:#eef2fb;--mut:#9aa7c2;
+--good:#4fd1a5;--bad:#ff5d8f;--det:#6aa7ff;--acc:#ffb454}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:500 18px/1.4 Manrope,system-ui,sans-serif;min-height:100vh}
+main{max-width:1200px;margin:0 auto;padding:20px}
+h1,h2,h3{margin:0 0 .5em;font-weight:800}
+h1{font-size:2.2em}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:16px}
+.mut{color:var(--mut)}
+input{width:100%;font:inherit;padding:16px;border-radius:12px;border:2px solid var(--line);background:#0b101a;color:var(--tx);margin:12px 0}
+button{font:800 1em Manrope,sans-serif;border:0;border-radius:12px;padding:14px 22px;background:var(--acc);color:#1b1200;cursor:pointer}
+button:disabled{opacity:.35;cursor:not-allowed}
+button.alt{background:var(--line);color:var(--tx)}
+button:focus-visible,input:focus-visible{outline:3px solid #fff}
+.big{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.big button{font-size:2.6em;padding:46px 10px}
+.big button.sel{outline:4px solid #fff}
+.role{font-size:1.5em}
+.good{color:var(--good)}.bad{color:var(--bad)}.detector{color:var(--det)}
+.timer{font-size:2.4em;font-weight:800;color:var(--acc)}
+.teams{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.ctl{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
+.ctl button{font-size:1.1em}
+.vote{display:grid;gap:10px}
+.hidden{display:none}
+.verdict{font-size:1.8em;font-weight:800}
+@media(min-width:900px){body{font-size:20px}}
+</style>
+</head>
+<body>
+<main>
+  <div id="banner" class="card bad hidden"></div>
+  <section id="login" class="hidden">
+    <h1>ИИ-Мафия</h1>
+    <div class="card">
+      <label for="nm">Имя или ник</label>
+      <input id="nm" maxlength="30" autocomplete="off">
+      <button id="go">Войти</button>
+      <p id="err" class="bad"></p>
+    </div>
+    <button class="alt" id="hostBtn">Я ведущий</button>
+  </section>
+  <section id="player" class="hidden"></section>
+  <section id="host" class="hidden"></section>
+</main>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script>
+/* ===== 1. НАСТРОЙКИ FIREBASE: вставьте свои значения из консоли Firebase ===== */
+const FIREBASE_CONFIG = {
+  apiKey: "YOUR_API_KEY",
+  authDomain: "YOUR_PROJECT.firebaseapp.com",
+  databaseURL: "https://YOUR_PROJECT-default-rtdb.firebaseio.com",
+  projectId: "YOUR_PROJECT",
+  storageBucket: "YOUR_PROJECT.appspot.com",
+  messagingSenderId: "000000000000",
+  appId: "YOUR_APP_ID"
+};
+let db, G, initErr = "";
+try {
+  firebase.initializeApp(FIREBASE_CONFIG);
+  db = firebase.database();
+  G = db.ref("/game");
+} catch (e) {
+  initErr = "Ошибка Firebase: " + e.message + ". Проверьте FIREBASE_CONFIG (особенно databaseURL).";
+}
+
+/* ===== 2. ПРАВИЛА ИГРЫ: меняйте здесь ===== */
+const HOST_PASSWORD = "prof";   // пароль ведущего (проверяется на клиенте)
+const TEAMS = 6;                // число команд
+const ANSWER_MS = 15000;        // время на ответ
+const VOTE_MS = 20000;          // время на голосование
+const BAD_LIVES = 3;            // жизни галлюцинирующей модели
+
+/* ===== 3. ВОПРОСЫ: id, тема, тип, текст, варианты, номер верного (с 0), пояснение ===== */
+const YN = ["Да", "Нет"];
+const QUESTIONS = [
+  {id:1, topic:"Инструменты", type:"yesno", q:"Matplotlib — это библиотека для визуализации данных?", opts:YN, correct:0, expl:"Строит графики."},
+  {id:2, topic:"Классический ML", type:"yesno", q:"Метод ближайших соседей (kNN) — это обучение с учителем?", opts:YN, correct:0, expl:"Ему нужны размеченные примеры."},
+  {id:3, topic:"Признаки и PCA", type:"yesno", q:"Метод главных компонент (PCA) уменьшает число признаков?", opts:YN, correct:0, expl:"Сжимает данные в меньшее число компонент."},
+  {id:4, topic:"PyTorch / TensorFlow", type:"yesno", q:"Регрессия предсказывает число, а классификация — класс?", opts:YN, correct:0, expl:"Так и есть."},
+  {id:5, topic:"Инструменты MLOps", type:"yesno", q:"Google Colab даёт бесплатный доступ к GPU?", opts:YN, correct:0, expl:"С ограничениями по времени и квотам."},
+  {id:6, topic:"NLP: обработка текста", type:"yesno", q:"Лемматизация и стемминг — это одно и то же?", opts:YN, correct:1, expl:"Лемматизация — к словарной форме, стемминг — отсечение окончаний."},
+  {id:7, topic:"NLP: представления", type:"yesno", q:"Word2Vec даёт эмбеддинги слов?", opts:YN, correct:0, expl:"Векторные представления слов."},
+  {id:8, topic:"Компьютерное зрение", type:"yesno", q:"Свёрточные нейронные сети (CNN) — это в первую очередь про изображения?", opts:YN, correct:0, expl:"Свёртки хорошо ловят локальные паттерны в картинках."},
+  {id:9, topic:"Речь и последовательности", type:"ab", q:"Распознавание речи (ASR) — это…", opts:["А: текст → речь","Б: речь → текст"], correct:1, expl:"ASR превращает речь в текст."},
+  {id:10, topic:"LLM и новое", type:"yesno", q:"Большие языковые модели (LLM) обучаются в основном на текстах?", opts:YN, correct:0, expl:"Да, на огромных текстовых корпусах."}
+];
+
+/* ===== 4. ВСПОМОГАТЕЛЬНОЕ ===== */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ROLE = {good:"Честная модель", bad:"Галлюцинирующая модель", detector:"Детектор"};
+let g = {phase:"lobby"};                       // последний снимок /game
+let me = localStorage.getItem("pid");          // localStorage — только для запоминания id и имени
+let isHost = false;
+const arr = o => Object.values(o || {});
+
+// Режим ведущего: пароль спрашиваем один раз за вкладку
+function tryHost() {
+  if (sessionStorage.getItem("host") === "1" || prompt("Пароль ведущего") === HOST_PASSWORD) {
+    sessionStorage.setItem("host", "1"); isHost = true; render();
+  }
+}
+$("#hostBtn").onclick = tryHost;
+if (location.hash === "#host") tryHost();
+$("#nm").value = localStorage.getItem("name") || "";
+
+// Единственный источник правды — Firebase; любое изменение /game перерисовывает экран
+function banner(t) { const b = $("#banner"); b.textContent = t; b.classList.toggle("hidden", !t); }
+render();                                      // сразу показываем экран входа, не дожидаясь базы
+if (initErr) banner(initErr);
+else {
+  banner("Подключаемся к базе…");
+  db.ref(".info/connected").on("value", s => banner(s.val() ? "" : "Нет связи с Firebase. Проверьте databaseURL и правила базы."));
+  G.on("value", s => { g = s.val() || {phase:"lobby"}; render(); }, e => banner("Ошибка чтения базы: " + e.message));
+}
+
+/* ===== 5. ВХОД СТУДЕНТА ===== */
+$("#go").onclick = async () => {
+  const name = $("#nm").value.trim();
+  if (!G) { $("#err").textContent = "Firebase не настроен"; return; }
+  if (!name) { $("#err").textContent = "Введите имя"; return; }
+  if (g.phase !== "lobby") { $("#err").textContent = "Игра уже идёт. Дождитесь следующей."; return; }
+  const ref = G.child("players").push();
+  me = ref.key;
+  localStorage.setItem("pid", me); localStorage.setItem("name", name);
+  await ref.set({name, joinedAt: Date.now()});
+  const pr = G.child("presence/" + me);        // кто онлайн
+  pr.onDisconnect().remove();
+  pr.set({name, lastSeen: Date.now()});
+};
+
+/* ===== 6. ОТРИСОВКА ===== */
+function show(id) { for (const k of ["login","player","host"]) $("#"+k).classList.toggle("hidden", k !== id); }
+
+function render() {
+  if (isHost) { show("host"); return renderHost(); }
+  const p = g.players && g.players[me];
+  if (!p) { show("login"); return; }
+  show("player"); renderPlayer(p);
+}
+
+// Таймер: только перерисовка из timerEnd, без опроса базы
+setInterval(() => {
+  document.querySelectorAll(".timer").forEach(el => {
+    el.textContent = g.timerEnd ? Math.max(0, Math.ceil((g.timerEnd - Date.now()) / 1000)) + " с" : "";
+  });
+}, 250);
+
+function renderPlayer(p) {
+  const el = $("#player");
+  const n = Object.keys(g.players || {}).length;
+  if (g.phase === "lobby" || !p.teamId) {
+    el.innerHTML = `<h1>Привет, ${esc(p.name)}!</h1><div class="card"><h2>Ждём остальных…</h2><p>Зашло: ${n} / 24</p></div>`;
+    return;
+  }
+  const t = (g.teams || {})[p.teamId] || {};
+  const q = QUESTIONS[g.round];
+  let h = `<div class="card"><div>Ты в команде №${p.teamId}</div><div class="role ${t.role}">Твоя роль: ${ROLE[t.role] || ""}</div></div>`;
+
+  if (g.phase === "question" && q) {
+    h += `<div class="card"><p class="mut">Раунд ${g.round+1} из ${QUESTIONS.length} · ${esc(q.topic)}</p><h2>${esc(q.q)}</h2><div class="timer"></div></div><div class="big">` +
+      q.opts.map((o,i) => `<button data-a="${i}" class="${t.answerIdx===i?'sel':''}" ${t.answered?'disabled':''}>${esc(o)}</button>`).join("") + `</div>` +
+      (t.answered ? `<p>Ответ принят, ждём остальных. Ваша команда уже ответила.</p>` : "");
+  } else if (g.phase === "locked") {
+    h += `<div class="card"><h2>Приём ответов закрыт</h2><p>${t.answered ? "Ваш ответ принят." : "Ваша команда не успела ответить."}</p></div>`;
+  } else if (g.phase === "revealed" && q) {
+    const ok = t.answered && t.answerIdx === q.correct;
+    h += `<div class="card"><h2>${esc(q.q)}</h2><p>Правильный ответ: <b>${esc(q.opts[q.correct])}</b></p>
+      <p>Ваш ответ: ${t.answered ? esc(q.opts[t.answerIdx]) : "—"}</p>
+      <p class="verdict ${ok?'good':'bad'}">${ok ? "Вы ответили верно" : "Вы ответили неверно"}</p><p class="mut">${esc(q.expl)}</p></div>` +
+      (g.voteResult ? `<div class="card"><h2>${esc(g.voteResult)}</h2></div>` : "");
+  } else if (g.phase === "voting") {
+    h += `<div class="card"><h2>Кто галлюцинирует?</h2><div class="timer"></div></div>` +
+      (t.voted ? `<p>Голос принят.</p>` : `<div class="vote">` +
+        Object.keys(g.teams).map(id => `<button data-v="${id}" ${+id===+p.teamId?'disabled':''}>Голосовать за команду №${id}</button>`).join("") + `</div>`);
+  } else if (g.phase === "ended") {
+    const win = (g.winner === "bad") === (t.role === "bad");
+    h += `<div class="card"><h1 class="${win?'good':'bad'}">${win ? "Вы победили!" : "Вы проиграли"}</h1>
+      <p>${g.winner === "good" ? "Галлюцинирующую модель раскрыли." : "Галлюцинирующая модель дожила до конца."}</p></div>`;
+  }
+  el.innerHTML = h;
+}
+
+// Клики студента: ответ и голос (делегирование событий)
+$("#player").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const tid = g.players[me].teamId, ref = G.child("teams/" + tid);
+  if (b.dataset.a !== undefined && g.phase === "question") {
+    // transaction: первый ответ команды фиксируется, остальные отбрасываются
+    ref.transaction(t => { if (!t || t.answered) return; t.answered = true; t.answerIdx = +b.dataset.a; return t; });
+  }
+  if (b.dataset.v !== undefined && g.phase === "voting" && +b.dataset.v !== +tid) {
+    ref.transaction(t => { if (!t || t.voted) return; t.voted = true; t.voteTeamId = +b.dataset.v; return t; });
+  }
+};
+
+/* ===== 7. ЭКРАН ВЕДУЩЕГО ===== */
+let showRoles = false;
+const PH = {lobby:"Лобби", question:"Вопрос", locked:"Приём закрыт", revealed:"Ответ / итоги", voting:"Голосование", ended:"Конец игры"};
+
+function renderHost() {
+  const n = Object.keys(g.players || {}).length, q = QUESTIONS[g.round];
+  let h = `<h1>ИИ-Мафия · ведущий</h1><div class="card"><b>Фаза:</b> ${PH[g.phase]} ${g.teams ? "· раунд " + (g.round+1) + " из " + QUESTIONS.length : ""} <span class="timer"></span>
+    ${q && g.phase !== "lobby" ? `<h2>${esc(q.q)}</h2><p class="mut">${esc(q.topic)} · верный ответ: ${esc(q.opts[q.correct])}</p>` : ""}
+    ${g.voteResult ? `<h3>${esc(g.voteResult)}</h3>` : ""}</div><div class="ctl">`;
+  if (g.phase === "lobby") h += `<button id="b-start" ${n < TEAMS ? "disabled" : ""}>Начать игру (зашло: ${n})</button>`;
+  else if (g.phase === "ended") h += `<h2>${g.winner === "good" ? "Победили честные модели и детектор" : "Победила галлюцинирующая модель"}</h2>`;
+  else h += `<button data-act="ask">Показать вопрос</button><button data-act="lock">Закрыть приём</button><button data-act="reveal">Показать ответ</button>
+    <button data-act="vote">Голосование</button><button data-act="tally">Итоги раунда</button><button data-act="next">Следующий раунд</button>
+    <button class="alt" data-act="peek">${showRoles ? "Скрыть роли" : "Проверка детектора"}</button><button class="alt" data-act="shuffle">Перемешать роли</button>`;
+  h += `<button class="alt" data-act="reset">Сброс</button></div>`;
+  if (g.teams) {
+    h += `<div class="teams">` + Object.entries(g.teams).map(([id, t]) => {
+      const names = (t.members || []).map(m => esc(g.players?.[m]?.name || "?")).join(", ");
+      return `<div class="card"><h3>Команда №${id} ${showRoles || g.phase === "ended" ? `<span class="${t.role}">${ROLE[t.role]}</span>` : ""}</h3>
+        <p class="mut">${names}</p><p>Счёт: ${t.score} · Жизни: ${t.lives ?? "—"}</p>
+        <p>${t.answered ? "✔ ответила" : "… не ответила"} ${t.voted ? "· ✔ проголосовала" : ""}</p></div>`;
+    }).join("") + `</div>`;
+  } else h += `<div class="card"><p>Игроки: ${arr(g.players).map(p => esc(p.name)).join(", ") || "пока никого"}</p></div>`;
+  $("#host").innerHTML = h;
+}
+
+const shuffle = a => { a = a.slice(); for (let i = a.length-1; i > 0; i--) { const j = Math.random()*(i+1)|0; [a[i],a[j]] = [a[j],a[i]]; } return a; };
+
+// Сброс отметок ответов и голосов у всех команд; onlyVotes — только голоса
+function flags(onlyVotes) {
+  const u = {};
+  for (let i = 1; i <= TEAMS; i++) {
+    u[`teams/${i}/voted`] = false; u[`teams/${i}/voteTeamId`] = null;
+    if (!onlyVotes) { u[`teams/${i}/answered`] = false; u[`teams/${i}/answerIdx`] = null; }
+  }
+  return u;
+}
+const upd = o => G.update(o);
+
+function startGame() {
+  const ids = shuffle(Object.keys(g.players || {}));
+  const roles = shuffle(["good","good","good","good","bad","detector"]);
+  const u = {phase:"question", round:0, timerEnd:Date.now()+ANSWER_MS, voteResult:null, winner:null};
+  for (let i = 1; i <= TEAMS; i++) {
+    u[`teams/${i}`] = {id:i, members:[], role:roles[i-1], score:0, lives:BAD_LIVES, answered:false, voted:false};
+  }
+  const members = {};
+  ids.forEach((pid, k) => { const tid = k % TEAMS + 1; (members[tid] = members[tid] || []).push(pid);
+    u[`players/${pid}/teamId`] = tid; u[`players/${pid}/role`] = roles[tid-1]; });
+  for (const tid in members) u[`teams/${tid}/members`] = members[tid];
+  upd(u);
+}
+
+function tally() {
+  const T = g.teams, badId = Object.keys(T).find(i => T[i].role === "bad");
+  const votes = Object.values(T).filter(t => t.voted);
+  if (!votes.length) return upd({phase:"revealed", voteResult:"Раунд пропущен: голосов нет"});
+  const forBad = votes.filter(t => +t.voteTeamId === +badId).length;
+  const u = {phase:"revealed"};
+  if (forBad * 2 > votes.length) {            // большинство угадало
+    const lives = T[badId].lives - 1;
+    u[`teams/${badId}/lives`] = lives; u.voteResult = "✅ Угадали: галлюцинирующая модель потеряла жизнь";
+    for (const i in T) if (T[i].role !== "bad") u[`teams/${i}/score`] = T[i].score + 1;
+    if (lives <= 0) { u.phase = "ended"; u.winner = "good"; u.timerEnd = null; }
+  } else {
+    u[`teams/${badId}/score`] = T[badId].score + 1; u.voteResult = "❌ Ошиблись: галлюцинирующая модель осталась незамеченной";
+  }
+  upd(u);
+}
+
+function nextRound() {
+  const r = g.round + 1;
+  if (r >= QUESTIONS.length) {
+    const bad = Object.values(g.teams).find(t => t.role === "bad");
+    return upd({phase:"ended", winner: bad.lives > 0 ? "bad" : "good", timerEnd:null});
+  }
+  upd({round:r, phase:"question", timerEnd:Date.now()+ANSWER_MS, voteResult:null, ...flags()});
+}
+
+function shuffleRoles() {
+  const roles = shuffle(Object.values(g.teams).map(t => t.role)), u = {};
+  Object.keys(g.teams).forEach((id, k) => { u[`teams/${id}/role`] = roles[k];
+    (g.teams[id].members || []).forEach(m => u[`players/${m}/role`] = roles[k]); });
+  upd(u);
+}
+
+$("#host").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.id === "b-start") return startGame();
+  switch (b.dataset.act) {
+    case "ask":     upd({phase:"question", timerEnd:Date.now()+ANSWER_MS, voteResult:null, ...flags()}); break;
+    case "lock":    upd({phase:"locked", timerEnd:null}); break;
+    case "reveal":  upd({phase:"revealed"}); break;
+    case "vote":    upd({phase:"voting", timerEnd:Date.now()+VOTE_MS, ...flags(true)}); break;
+    case "tally":   tally(); break;
+    case "next":    nextRound(); break;
+    case "peek":    showRoles = !showRoles; renderHost(); break;
+    case "shuffle": shuffleRoles(); break;
+    case "reset":   if (confirm("Удалить всю игру?")) G.remove(); break;
+  }
+};
+</script>
+</body>
+</html>
