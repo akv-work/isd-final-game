@@ -224,10 +224,20 @@ $("#player").onclick = e => {
 
 /* ===== 7. ЭКРАН ВЕДУЩЕГО ===== */
 
+// Итог ответа команды: после «Показать ответ» ведущий видит, кто ответил верно, а кто нет
+function verdict(t, q) {
+  if (g.phase !== "revealed" || !q) return t.answered ? "✔ ответила" : "… не ответила";
+  if (!t.answered) return `<b class="bad">✘ не ответила</b>`;
+  return t.answerIdx === q.correct
+    ? `<b class="good">✔ верно</b> (${esc(q.opts[t.answerIdx])})`
+    : `<b class="bad">✘ неверно</b> (${esc(q.opts[t.answerIdx])})`;
+}
+
 function renderHost() {
   const n = Object.keys(g.players || {}).length, q = QUESTIONS[g.round];
   let h = `<h1>ИИ-Мафия · ведущий</h1><div class="card"><b>Фаза:</b> ${PH[g.phase]} ${g.teams ? "· раунд " + (g.round+1) + " из " + QUESTIONS.length : ""} <span class="timer"></span>
     ${q && g.phase !== "lobby" ? `<h2>${esc(q.q)}</h2><p class="mut">${esc(q.topic)} · верный ответ: ${esc(q.opts[q.correct])}</p>` : ""}
+    ${g.phase === "revealed" && q && g.teams ? `<p>Верно ответили: ${Object.values(g.teams).filter(t => t.answered && t.answerIdx === q.correct).length} из ${Object.keys(g.teams).length} команд</p>` : ""}
     ${g.voteResult ? `<h3>${esc(g.voteResult)}</h3>` : ""}</div><div class="ctl">`;
   if (g.phase === "lobby") h += `<button id="b-start" ${n < 2 ? "disabled" : ""}>Начать игру (зашло: ${n}, нужно минимум 2)</button>`;
   else if (g.phase === "ended") h += `<h2>${g.winner === "good" ? "Победили честные модели и детектор" : "Победила галлюцинирующая модель"}</h2>`;
@@ -240,7 +250,7 @@ function renderHost() {
       const names = (t.members || []).map(m => esc(g.players?.[m]?.name || "?")).join(", ");
       return `<div class="card"><h3>Команда №${id} ${showRoles || g.phase === "ended" ? `<span class="${t.role}">${ROLE[t.role]}</span>` : ""}</h3>
         <p class="mut">${names}</p><p>Счёт: ${t.score} · Жизни: ${t.lives ?? "—"}${t.lives === 0 ? " (выбыла)" : ""}</p>
-        <p>${t.answered ? "✔ ответила" : "… не ответила"} ${t.voted ? "· ✔ проголосовала" : ""}</p></div>`;
+        <p>${verdict(t, q)} ${t.voted ? "· ✔ проголосовала" : ""}</p></div>`;
     }).join("") + `</div>`;
   } else h += `<div class="card"><p>Игроки: ${arr(g.players).map(p => esc(p.name)).join(", ") || "пока никого"}</p></div>`;
   $("#host").innerHTML = h;
@@ -353,5 +363,3 @@ $("#host").onclick = e => {
 </script>
 </body>
 </html>
-
-
