@@ -81,8 +81,12 @@ const HOST_PASSWORD = "prof";   // пароль ведущего (проверя
 const TEAMS = 6;                // число команд
 const ANSWER_MS = 30000;        // время на ответ
 const VOTE_MS = 45000;          // время на голосование
-const BAD_LIVES = 6;            // жизни галлюцинирующей модели
-const LIVES = 3;                // жизни честных команд и детектора
+const BAD_LIVES = 3;            // жизни галлюцинирующей модели
+const LIVES = 3;                // жизни честных команд
+const DET_LIVES = 6;            // жизни команды-детектора
+// «Ёмкость» жизней по роли. При смене ролей жизни команды сдвигаются на разницу ёмкостей:
+// детектор (6) → обычная роль (3): −3 жизни; обычная → детектор: +3 жизни
+const capOf = r => r === "detector" ? DET_LIVES : r === "bad" ? BAD_LIVES : LIVES;
 
 /* ===== 3. ВОПРОСЫ: id, тема, тип, текст, варианты, номер верного (с 0), пояснение ===== */
 const YN = ["Да", "Нет"];
@@ -182,6 +186,15 @@ setInterval(() => {
   });
 }, 250);
 
+// Отдельное голосование детектора: один выбор на команду, первое нажатие
+function detBox(t, p) {
+  if (t.role !== "detector") return "";
+  if (!(t.lives > 0)) return `<div class="card"><h3 class="detector">Детектор выбыл: жизни закончились</h3></div>`;
+  if (t.detGuess) return `<div class="card"><h3 class="detector">Выбор детектора принят: команда №${t.detGuess}</h3></div>`;
+  return `<div class="card"><h3 class="detector">Детектор: посоветуйтесь и выберите галлюцинирующую (один выбор на команду; ошибка = −1 жизнь, сейчас жизней: ${t.lives})</h3><div class="vote">` +
+    Object.keys(g.teams).map(id => `<button class="alt" data-d="${id}" ${+id === +p.teamId ? "disabled" : ""}>Детектор: команда №${id}</button>`).join("") + `</div></div>`;
+}
+
 function renderPlayer(p) {
   const el = $("#player");
   const n = Object.keys(g.players || {}).length;
@@ -205,9 +218,10 @@ function renderPlayer(p) {
       <p>Ваш ответ: ${t.answered ? esc(q.opts[t.answerIdx]) : "—"}</p>
       <p class="verdict ${ok?'good':'bad'}">${ok ? "Вы ответили верно" : "Вы ответили неверно"}</p>
       <p>${t.lostRound === g.round ? "💔 Команда теряет жизнь. " : ""}Жизней осталось: ${t.lives}</p><p class="mut">${esc(q.expl)}</p></div>` +
-      (g.voteResult ? `<div class="card"><h2>${esc(g.voteResult)}</h2></div>` : "");
+      (g.voteResult ? `<div class="card"><h2>${esc(g.voteResult)}</h2></div>` : "") +
+      (g.detResult && t.role === "detector" ? `<div class="card"><h3 class="detector">${esc(g.detResult)}</h3></div>` : "");
   } else if (g.phase === "voting") {
-    h += `<div class="card"><h2>Кто галлюцинирует?</h2><div class="timer"></div></div>` +
+    h += detBox(t, p) + `<div class="card"><h2>Кто галлюцинирует?</h2><div class="timer"></div></div>` +
       (g.votes && g.votes[me] ? `<p>Голос принят.</p>` : `<div class="vote">` +
         Object.keys(g.teams).map(id => `<button data-v="${id}" ${+id===+p.teamId?'disabled':''}>Голосовать за команду №${id}</button>`).join("") + `</div>`);
   } else if (g.phase === "ended") {
@@ -229,6 +243,10 @@ $("#player").onclick = e => {
   if (b.dataset.v !== undefined && g.phase === "voting" && +b.dataset.v !== +tid) {
     G.child("votes/" + me).transaction(v => v ? undefined : {teamId: +b.dataset.v});   // голос игрока: один и личный
   }
+  if (b.dataset.d !== undefined && g.phase === "voting" && +b.dataset.d !== +tid) {
+    // выбор детектора: один на команду
+    ref.transaction(t => { if (!t || t.role !== "detector" || !(t.lives > 0) || t.detGuess) return; t.detGuess = +b.dataset.d; return t; });
+  }
 };
 
 /* ===== 7. ЭКРАН ВЕДУЩЕГО ===== */
@@ -247,7 +265,7 @@ function renderHost() {
   let h = `<h1>ИИ-Мафия · ведущий</h1><div class="card"><b>Фаза:</b> ${PH[g.phase]} ${g.teams ? "· раунд " + (g.round+1) + " из " + QUESTIONS.length : ""} <span class="timer"></span>
     ${q && g.phase !== "lobby" ? `<h2>${esc(q.q)}</h2><p class="mut">${esc(q.topic)} · верный ответ: ${esc(q.opts[q.correct])}</p>` : ""}
     ${g.phase === "revealed" && q && g.teams ? `<p>Верно ответили: ${Object.values(g.teams).filter(t => t.answered && t.answerIdx === q.correct).length} из ${Object.keys(g.teams).length} команд</p>` : ""}
-    ${g.voteResult ? `<h3>${esc(g.voteResult)}</h3>` : ""}</div><div class="ctl">`;
+    ${g.voteResult ? `<h3>${esc(g.voteResult)}</h3>` : ""}${g.detResult && showRoles ? `<h3>${esc(g.detResult)}</h3>` : ""}</div><div class="ctl">`;
   if (g.phase === "lobby") h += `<button id="b-start" ${n < 2 ? "disabled" : ""}>Начать игру (зашло: ${n}, нужно минимум 2)</button>`;
   else if (g.phase === "ended") h += `<h2>${g.winner === "good" ? "Победили честные модели и детектор" : "Победила галлюцинирующая модель"}</h2>`;
   else h += `<button data-act="ask">Показать вопрос</button><button data-act="lock">Закрыть приём</button><button data-act="reveal">Показать ответ</button>
@@ -269,8 +287,11 @@ const shuffle = a => { a = a.slice(); for (let i = a.length-1; i > 0; i--) { con
 
 // Сброс отметок ответов и голосов у всех команд; onlyVotes — только голоса
 function flags(onlyVotes) {
-  const u = {votes: null};                         // личные голоса игроков сбрасываем всегда
-  if (!onlyVotes) for (const i of Object.keys(g.teams || {})) { u[`teams/${i}/answered`] = false; u[`teams/${i}/answerIdx`] = null; }
+  const u = {votes: null, detResult: null};                         // личные голоса игроков сбрасываем всегда
+  for (const i of Object.keys(g.teams || {})) {
+    u[`teams/${i}/detGuess`] = null;               // выбор детектора тоже сбрасываем
+    if (!onlyVotes) { u[`teams/${i}/answered`] = false; u[`teams/${i}/answerIdx`] = null; }
+  }
   return u;
 }
 const upd = o => G.update(o).catch(e => banner("Ошибка записи: " + e.message));
@@ -281,10 +302,10 @@ function startGame() {
   const roles = shuffle(["bad","good","detector","good","good","good"].slice(0, nTeams));
   const members = {};
   ids.forEach((pid, k) => (members[k % nTeams + 1] = members[k % nTeams + 1] || []).push(pid));
-  const u = {phase:"question", round:0, timerEnd:Date.now()+ANSWER_MS, voteResult:null, winner:null, votes:null};
+  const u = {phase:"question", round:0, timerEnd:Date.now()+ANSWER_MS, voteResult:null, winner:null, votes:null, detResult:null};
   for (let i = 1; i <= nTeams; i++) {
     // команда пишется целиком одним объектом: пути в update() не должны пересекаться
-    u[`teams/${i}`] = {id:i, members:members[i], role:roles[i-1], score:0, lives:roles[i-1] === "bad" ? BAD_LIVES : LIVES, answered:false};
+    u[`teams/${i}`] = {id:i, members:members[i], role:roles[i-1], score:0, lives:capOf(roles[i-1]), answered:false};
     members[i].forEach(pid => { u[`players/${pid}/teamId`] = i; u[`players/${pid}/role`] = roles[i-1]; });
   }
   for (let i = nTeams + 1; i <= TEAMS; i++) u[`teams/${i}`] = null;   // убрать старые лишние команды
@@ -313,19 +334,30 @@ function reveal() {
 }
 
 function tally() {
-  const T = g.teams, badId = Object.keys(T).find(i => T[i].role === "bad");
+  const T = g.teams;
+  const badId = Object.keys(T).find(i => T[i].role === "bad");
+  const detId = Object.keys(T).find(i => T[i].role === "detector");
   const votes = Object.values(g.votes || {});
-  if (!votes.length) return upd({phase:"revealed", voteResult:"Раунд пропущен: голосов нет"});
   const forBad = votes.filter(v => +v.teamId === +badId).length;
-  const u = {phase:"revealed"};
-  if (Object.keys(T).length < 4 ? forBad * 2 >= votes.length : forBad * 2 > votes.length) {   // при малом числе команд ничья = угадали            // большинство угадало
-    const lives = Math.max(0, T[badId].lives - 1);
-    u[`teams/${badId}/lives`] = lives; u.voteResult = "✅ Угадали: галлюцинирующая модель потеряла жизнь";
-    for (const i in T) if (T[i].role !== "bad") u[`teams/${i}/score`] = T[i].score + 1;
-    if (lives <= 0) { u.phase = "ended"; u.winner = "good"; u.timerEnd = null; }
+  const u = {phase:"revealed", detResult:null};
+  const sc = {}, addScore = (i, n) => sc[i] = (sc[i] || 0) + n;
+  let badLives = T[badId].lives;
+  if (!votes.length) u.voteResult = "Раунд пропущен: голосов нет";
+  else if (Object.keys(T).length < 4 ? forBad * 2 >= votes.length : forBad * 2 > votes.length) {   // при малом числе команд ничья = угадали
+    badLives = Math.max(0, badLives - 1);
+    u[`teams/${badId}/lives`] = badLives; u.voteResult = "✅ Угадали: галлюцинирующая модель потеряла жизнь";
+    for (const i in T) if (T[i].role !== "bad") addScore(i, 1);
   } else {
-    u[`teams/${badId}/score`] = T[badId].score + 1; u.voteResult = "❌ Ошиблись: галлюцинирующая модель осталась незамеченной";
+    addScore(badId, 1); u.voteResult = "❌ Ошиблись: галлюцинирующая модель осталась незамеченной";
   }
+  // отдельный выбор детектора (один на команду): угадал — +1 очко, ошибся — −1 жизнь
+  const guess = detId && T[detId].lives > 0 ? T[detId].detGuess : null;
+  if (guess) {
+    if (+guess === +badId) { addScore(detId, 1); u.detResult = "🕵 Детектор угадал галлюцинирующую модель! +1 очко"; }
+    else { u[`teams/${detId}/lives`] = Math.max(0, T[detId].lives - 1); u.detResult = "🕵 Детектор ошибся: −1 жизнь"; }
+  }
+  for (const i in sc) u[`teams/${i}/score`] = T[i].score + sc[i];
+  if (badLives <= 0) { u.phase = "ended"; u.winner = "good"; u.timerEnd = null; }
   upd(u);
 }
 
@@ -339,9 +371,15 @@ function nextRound() {
 }
 
 function shuffleRoles() {
-  const roles = shuffle(Object.values(g.teams).map(t => t.role)), u = {};
-  Object.keys(g.teams).forEach((id, k) => { u[`teams/${id}/role`] = roles[k];
-    (g.teams[id].members || []).forEach(m => u[`players/${m}/role`] = roles[k]); });
+  const ids = Object.keys(g.teams);
+  const roles = shuffle(ids.map(i => g.teams[i].role)), u = {};
+  ids.forEach((id, k) => {
+    const t = g.teams[id], old = t.role, nw = roles[k];
+    u[`teams/${id}/role`] = nw;
+    // жизни следуют за ёмкостью роли: бывший детектор теряет 3, новый получает 3
+    if (capOf(old) !== capOf(nw)) u[`teams/${id}/lives`] = Math.min(capOf(nw), Math.max(0, t.lives + capOf(nw) - capOf(old)));
+    (t.members || []).forEach(m => u[`players/${m}/role`] = nw);
+  });
   upd(u);
 }
 
